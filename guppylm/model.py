@@ -24,9 +24,18 @@ class Attention(nn.Module):
 
     def forward(self, x, mask=None):
         B, T, C = x.shape
-        qkv = self.qkv(x).reshape(B, T, 3, self.n_heads, self.head_dim).permute(2, 0, 3, 1, 4)
+        qkv = (
+            self.qkv(x)
+            .reshape(B, T, 3, self.n_heads, self.head_dim)
+            .permute(2, 0, 3, 1, 4)
+        )
         q, k, v = qkv[0], qkv[1], qkv[2]
-
+        # print("##########")
+        # print(q.shape)
+        # print(k.shape)
+        # print(k.transpose(-2, -1).shape)
+        # print((q @ k.transpose(-2, -1)).shape)
+        # print("##########")
         attn = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
         if mask is not None:
             attn = attn.masked_fill(mask == 0, float("-inf"))
@@ -42,7 +51,7 @@ class FFN(nn.Module):
         self.dropout = nn.Dropout(config.dropout)
 
     def forward(self, x):
-        return self.dropout(self.down(F.relu(self.up(x))))
+        return self.dropout(self.down(F.gelu(self.up(x))))
 
 
 class Block(nn.Module):
@@ -105,9 +114,12 @@ class GuppyLM(nn.Module):
 
     @torch.no_grad()
     def generate(self, idx, max_new_tokens=64, temperature=0.7, top_k=50, **kwargs):
+        print("#########")
+        print(idx)
+        print("#########")
         self.eval()
         for _ in range(max_new_tokens):
-            idx_cond = idx[:, -self.config.max_seq_len:]
+            idx_cond = idx[:, -self.config.max_seq_len :]
             logits, _ = self(idx_cond)
             logits = logits[:, -1, :] / temperature
             if top_k > 0:

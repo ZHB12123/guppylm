@@ -33,10 +33,13 @@ class GuppyInference:
         if os.path.exists(config_path):
             with open(config_path) as f:
                 cfg = json.load(f)
+            cfg = cfg.get("model", cfg)
             # Support both HF standard keys and our own keys
             self.config = GuppyConfig(
                 vocab_size=cfg.get("vocab_size", 4096),
-                max_seq_len=cfg.get("max_position_embeddings", cfg.get("max_seq_len", 128)),
+                max_seq_len=cfg.get(
+                    "max_position_embeddings", cfg.get("max_seq_len", 128)
+                ),
                 d_model=cfg.get("hidden_size", cfg.get("d_model", 384)),
                 n_layers=cfg.get("num_hidden_layers", cfg.get("n_layers", 6)),
                 n_heads=cfg.get("num_attention_heads", cfg.get("n_heads", 6)),
@@ -48,7 +51,9 @@ class GuppyInference:
             )
         elif isinstance(ckpt, dict) and "config" in ckpt:
             valid_fields = {f.name for f in GuppyConfig.__dataclass_fields__.values()}
-            self.config = GuppyConfig(**{k: v for k, v in ckpt["config"].items() if k in valid_fields})
+            self.config = GuppyConfig(
+                **{k: v for k, v in ckpt["config"].items() if k in valid_fields}
+            )
         else:
             print("Warning: No config found, using defaults")
             self.config = GuppyConfig()
@@ -61,8 +66,9 @@ class GuppyInference:
         total, _ = self.model.param_count()
         print(f"GuppyLM loaded: {total/1e6:.1f}M params")
 
-    def chat_completion(self, messages, temperature=0.7, max_tokens=64,
-                        top_k=50, **kwargs):
+    def chat_completion(
+        self, messages, temperature=0.7, max_tokens=64, top_k=50, **kwargs
+    ):
         """Chat completion — takes messages, returns response."""
         prompt = self._format_prompt(messages)
         input_ids = self.tokenizer.encode(prompt).ids
@@ -80,9 +86,11 @@ class GuppyInference:
         resp_text = output_text.strip()
 
         return {
-            "choices": [{
-                "message": {"role": "assistant", "content": resp_text},
-            }],
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": resp_text},
+                }
+            ],
         }
 
     def _format_prompt(self, messages):
@@ -97,11 +105,14 @@ class GuppyInference:
 
 def main():
     import argparse
+
     p = argparse.ArgumentParser(description="Chat with Guppy")
     p.add_argument("--checkpoint", default="checkpoints/best_model.pt")
     p.add_argument("--tokenizer", default="data/tokenizer.json")
     p.add_argument("--device", default="cpu")
-    p.add_argument("--prompt", "-p", help="Single prompt mode: ask one question and exit")
+    p.add_argument(
+        "--prompt", "-p", help="Single prompt mode: ask one question and exit"
+    )
     args = p.parse_args()
 
     engine = GuppyInference(args.checkpoint, args.tokenizer, args.device)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass
 class GuppyConfig:
-    vocab_size: int = 4096
+    vocab_size: int = 8000
     max_seq_len: int = 128
     d_model: int = 384
     n_layers: int = 6
@@ -15,8 +15,8 @@ class GuppyConfig:
 
     # Special tokens
     pad_id: int = 0
-    bos_id: int = 1           # <|im_start|>
-    eos_id: int = 2           # <|im_end|>
+    bos_id: int = 1  # <|im_start|>
+    eos_id: int = 2  # <|im_end|>
 
 
 @dataclass
