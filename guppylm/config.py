@@ -26,11 +26,11 @@ class TrainConfig:
     min_lr: float = 3e-5
     weight_decay: float = 0.1
     warmup_steps: int = 200
-    max_steps: int = 10000
+    max_steps: int = 25000
     eval_interval: int = 200
     save_interval: int = 500
     grad_clip: float = 1.0
     device: str = "auto"
     seed: int = 42
-    data_dir: str = "data"
+    data_dir: str = "data_xiaohuangji"
     output_dir: str = "checkpoints"
