@@ -50,8 +50,8 @@ def main():
         prepare()
 
     elif cmd == "train":
-        from .train import train
-        train()
+        from .train import main as train_main
+        train_main()
 
     elif cmd == "download":
         download_model()

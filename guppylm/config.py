@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass
 class GuppyConfig:
-    vocab_size: int = 8000
+    vocab_size: int = 4096
     max_seq_len: int = 128
     d_model: int = 384
     n_layers: int = 6
@@ -26,11 +26,11 @@ class TrainConfig:
     min_lr: float = 3e-5
     weight_decay: float = 0.1
     warmup_steps: int = 200
-    max_steps: int = 25000
+    max_steps: int = 20000
     eval_interval: int = 200
     save_interval: int = 500
     grad_clip: float = 1.0
     device: str = "auto"
     seed: int = 42
-    data_dir: str = "data_xiaohuangji"
+    data_dir: str = "data"
     output_dir: str = "checkpoints"

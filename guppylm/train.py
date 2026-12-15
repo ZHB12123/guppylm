@@ -31,11 +31,11 @@ def get_lr(step, config):
 
 
 @torch.no_grad()
-def evaluate(model, loader, device, max_batches=50):
+def evaluate(model, loader, device, max_batches=None):
     model.eval()
     total_loss, n = 0, 0
     for x, y in loader:
-        if n >= max_batches:
+        if max_batches is not None and n >= max_batches:
             break
         x, y = x.to(device), y.to(device)
         _, loss = model(x, y)
@@ -45,15 +45,35 @@ def evaluate(model, loader, device, max_batches=50):
     return total_loss / max(1, n)
 
 
-def train():
+def train(data_dir=None, output_dir=None, max_steps=None, batch_size=None, device=None,
+          d_model=None, n_layers=None, n_heads=None, ffn_hidden=None, dropout=None):
     mc = GuppyConfig()
     tc = TrainConfig()
+    if data_dir is not None:
+        tc.data_dir = data_dir
+    if output_dir is not None:
+        tc.output_dir = output_dir
+    if max_steps is not None:
+        tc.max_steps = max_steps
+    if batch_size is not None:
+        tc.batch_size = batch_size
+    if device is not None:
+        tc.device = device
+    for field, value in (("d_model", d_model), ("n_layers", n_layers),
+                         ("n_heads", n_heads), ("ffn_hidden", ffn_hidden),
+                         ("dropout", dropout)):
+        if value is not None:
+            setattr(mc, field, value)
+    if mc.d_model % mc.n_heads != 0:
+        raise SystemExit("d_model 必须能被 n_heads 整除")
     device = get_device(tc)
     torch.manual_seed(tc.seed)
 
     print(f"Device: {device}")
 
     tokenizer_path = os.path.join(tc.data_dir, "tokenizer.json")
+    from tokenizers import Tokenizer
+    mc.vocab_size = Tokenizer.from_file(tokenizer_path).get_vocab_size()
     model = GuppyLM(mc).to(device)
     print(model.param_summary())
 
@@ -157,5 +177,34 @@ def train():
     print(f"\nDone! {elapsed:.0f}s, best eval: {best_eval:.4f}")
 
 
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", help="包含 train.jsonl、eval.jsonl、tokenizer.json 的目录")
+    parser.add_argument("--output-dir", help="检查点输出目录")
+    parser.add_argument("--max-steps", type=int)
+    parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"))
+    parser.add_argument("--d-model", type=int)
+    parser.add_argument("--n-layers", type=int)
+    parser.add_argument("--n-heads", type=int)
+    parser.add_argument("--ffn-hidden", type=int)
+    parser.add_argument("--dropout", type=float)
+    args = parser.parse_args()
+    train(
+        data_dir=args.data_dir,
+        output_dir=args.output_dir,
+        max_steps=args.max_steps,
+        batch_size=args.batch_size,
+        device=args.device,
+        d_model=args.d_model,
+        n_layers=args.n_layers,
+        n_heads=args.n_heads,
+        ffn_hidden=args.ffn_hidden,
+        dropout=args.dropout,
+    )
+
+
 if __name__ == "__main__":
-    train()
+    main()

@@ -13,9 +13,8 @@ from .model import GuppyLM
 
 
 class GuppyInference:
-    def __init__(self, checkpoint_path, tokenizer_path, device="cpu"):
+    def __init__(self, checkpoint_path, tokenizer_path=None, device="cpu"):
         self.device = torch.device(device)
-        self.tokenizer = Tokenizer.from_file(tokenizer_path)
 
         ckpt = torch.load(checkpoint_path, map_location=self.device, weights_only=False)
 
@@ -30,10 +29,11 @@ class GuppyInference:
             state_dict = ckpt
 
         # Load config — try config.json first, fall back to embedded config
+        raw_cfg = None
         if os.path.exists(config_path):
             with open(config_path) as f:
-                cfg = json.load(f)
-            cfg = cfg.get("model", cfg)
+                raw_cfg = json.load(f)
+            cfg = raw_cfg.get("model", raw_cfg)
             # Support both HF standard keys and our own keys
             self.config = GuppyConfig(
                 vocab_size=cfg.get("vocab_size", 4096),
@@ -57,6 +57,17 @@ class GuppyInference:
         else:
             print("Warning: No config found, using defaults")
             self.config = GuppyConfig()
+
+        # Resolve tokenizer from the training data_dir.
+        if tokenizer_path is None:
+            data_dir = (raw_cfg or {}).get("train", {}).get("data_dir", "data")
+            tokenizer_path = os.path.join(data_dir, "tokenizer.json")
+            if not os.path.exists(tokenizer_path):
+                raise FileNotFoundError(
+                    f"Tokenizer not found at {tokenizer_path}; pass --tokenizer explicitly."
+                )
+        self.tokenizer = Tokenizer.from_file(tokenizer_path)
+        print(f"Tokenizer loaded: {tokenizer_path}")
 
         self.model = GuppyLM(self.config).to(self.device)
         filtered = {k: v for k, v in state_dict.items() if k in self.model.state_dict()}
@@ -108,7 +119,8 @@ def main():
 
     p = argparse.ArgumentParser(description="Chat with Guppy")
     p.add_argument("--checkpoint", default="checkpoints/best_model.pt")
-    p.add_argument("--tokenizer", default="data/tokenizer.json")
+    p.add_argument("--tokenizer", default=None,
+                   help="默认根据 checkpoint 目录的 config.json 自动选择")
     p.add_argument("--device", default="cpu")
     p.add_argument(
         "--prompt", "-p", help="Single prompt mode: ask one question and exit"
