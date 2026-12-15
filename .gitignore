@@ -1,7 +1,6 @@
 # ── Generated data & models ─────────────────────────────────
 data/
 dataset/
-data_cat/
 checkpoints/
 checkpoints_cat*/
 *.pt
