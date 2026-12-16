@@ -39,6 +39,8 @@ def main():
         print("  python -m guppylm train        Train the model")
         print("  python -m guppylm prepare      Generate data & train tokenizer")
         print("  python -m guppylm chat         Chat with Guppy")
+        print("  python -m guppylm eval         Evaluate quantized models against a baseline")
+        print("  python -m guppylm logs         Compare the training logs of several runs")
         print("  python -m guppylm download     Download pre-trained model from HuggingFace")
         return
 
@@ -67,6 +69,14 @@ def main():
 
         from .inference import main as inference_main
         inference_main()
+
+    elif cmd == "eval":
+        from .evaluate import main as eval_main
+        eval_main()
+
+    elif cmd == "logs":
+        from .trainlog import main as logs_main
+        logs_main()
 
     else:
         print(f"Unknown command: {cmd}")

@@ -3,6 +3,7 @@ data/
 dataset/
 checkpoints/
 checkpoints_cat*/
+eval_reports/
 *.pt
 *.bin
 *.onnx

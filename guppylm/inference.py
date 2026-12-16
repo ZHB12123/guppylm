@@ -8,13 +8,14 @@ import uuid
 import torch
 from tokenizers import Tokenizer
 
-from .config import GuppyConfig
+from .config import GuppyConfig, QatConfig
 from .model import GuppyLM
 
 
 class GuppyInference:
-    def __init__(self, checkpoint_path, tokenizer_path=None, device="cpu"):
+    def __init__(self, checkpoint_path, tokenizer_path=None, device="cpu", verbose=True):
         self.device = torch.device(device)
+        self.verbose = verbose
 
         ckpt = torch.load(checkpoint_path, map_location=self.device, weights_only=False)
 
@@ -66,22 +67,58 @@ class GuppyInference:
                 raise FileNotFoundError(
                     f"Tokenizer not found at {tokenizer_path}; pass --tokenizer explicitly."
                 )
+        self.tokenizer_path = tokenizer_path
         self.tokenizer = Tokenizer.from_file(tokenizer_path)
-        print(f"Tokenizer loaded: {tokenizer_path}")
+        if self.verbose:
+            print(f"Tokenizer loaded: {tokenizer_path}")
+
+        qat_cfg = (raw_cfg or {}).get("qat") or (ckpt.get("qat") if isinstance(ckpt, dict) else None)
+        self.qat = None
+        if qat_cfg:
+            fields = QatConfig.__dataclass_fields__
+            self.qat = QatConfig(**{k: v for k, v in qat_cfg.items() if k in fields})
 
         self.model = GuppyLM(self.config).to(self.device)
+        if self.qat is not None:
+            from .qat import convert_qat, describe_qat, prepare_qat
+
+            self.model = prepare_qat(self.model, self.qat, self.device)
+            if self.verbose:
+                print(describe_qat(self.model, self.qat))
         filtered = {k: v for k, v in state_dict.items() if k in self.model.state_dict()}
         self.model.load_state_dict(filtered)
+        if self.qat is not None and self.qat.mode == "graph":
+            self.model = self._convert_or_keep_fake_quantized(verbose=self.verbose)
         self.model.eval()
 
         total, _ = self.model.param_count()
-        print(f"GuppyLM loaded: {total/1e6:.1f}M params")
+        if self.verbose:
+            print(f"GuppyLM loaded: {total/1e6:.1f}M params")
+
+    def _convert_or_keep_fake_quantized(self, verbose=True):
+        """Turn a graph mode QAT model into a quantized graph, or keep fake quantization if that cannot run."""
+        from .qat import convert_qat, prepare_qat
+
+        probe = torch.zeros((1, 1), dtype=torch.long, device=self.device)
+        try:
+            fresh = prepare_qat(GuppyLM(self.config).to(self.device), self.qat, self.device)
+            fresh.load_state_dict(self.model.state_dict())
+            converted = convert_qat(fresh)
+            with torch.no_grad():
+                converted(probe)
+        except (RuntimeError, TypeError, NotImplementedError) as e:
+            if verbose:
+                print(f"Quantized graph cannot run on {self.device.type} ({e}); keeping the fake-quantized graph")
+            return self.model
+        if verbose:
+            print("Converted the QAT graph to a quantized model")
+        return converted
 
     def chat_completion(
         self, messages, temperature=0.7, max_tokens=64, top_k=50, **kwargs
     ):
         """Chat completion — takes messages, returns response."""
-        prompt = self._format_prompt(messages)
+        prompt = self.format_prompt(messages)
         input_ids = self.tokenizer.encode(prompt).ids
         prompt_tokens = len(input_ids)
         input_t = torch.tensor([input_ids], dtype=torch.long, device=self.device)
@@ -104,7 +141,7 @@ class GuppyInference:
             ],
         }
 
-    def _format_prompt(self, messages):
+    def format_prompt(self, messages):
         parts = []
         for msg in messages:
             role = msg.get("role", "user")

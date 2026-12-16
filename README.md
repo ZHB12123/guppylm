@@ -115,6 +115,85 @@ Downloads the pre-trained model from HuggingFace and lets you chat. Just run all
 2. **Run all cells** — downloads dataset, trains tokenizer, trains model, tests it
 3. Upload to HuggingFace or download locally
 
+### Quantization-aware training (QAT)
+
+Fine-tune with torchao fake quantization so the model keeps its quality after quantizing. The
+strategy is configurable: pick a preset or write a `[act+]weight[/granularity]` spec.
+
+```bash
+# Fine-tune an fp32 checkpoint with dynamic int8 activations + int4 weights (W4A8)
+python -m guppylm train --data-dir data_cat --init-checkpoint checkpoints/best_model.pt \
+    --qat int8-dynamic-int4-weight --learning-rate 5e-5 --max-steps 3000 \
+    --output-dir checkpoints_qat_w4a8
+
+# Other strategies to compare
+--qat int8-weight-only                        # int8/rowwise: one int8 scale per output row
+--qat int8/tensorwise                         # one int8 scale for the whole weight tensor
+--qat int8-dynamic-int8-weight                # int8-dyn-rowwise+int8/rowwise (per-token activations)
+--qat int8-tensorwise-dynamic-int8-weight     # int8-dyn-tensorwise+int8/tensorwise: one scale per tensor
+--qat int4-weight-only                        # int4/group32
+--qat fp8-dynamic-fp8-weight                  # fp8-dyn-rowwise+fp8/rowwise; fp8/tensorwise for fp8 tensorwise
+--qat int3/group64                            # any int2..int8 / uint2..uint8 dtype, any group size
+```
+
+Weights take `tensorwise`, `rowwise` (alias `channel`) or `group<N>` granularity; sub-byte dtypes
+need groups. Activations (`int8-dyn`, `fp8-dyn`) accept `-tensorwise` / `-rowwise` as well, where
+`rowwise` means one scale per token; without it they follow the weight granularity.
+
+Training and eval run with fake-quantized weights/activations, so the logged eval loss is the
+quantized loss; with `--init-checkpoint`, the first `Initial eval loss` line is the PTQ baseline
+before any QAT steps. QAT checkpoints record their strategy and `chat` re-applies it. `lm_head`
+stays in fp32 by default (`--qat-exclude ""` quantizes it too), `--qat-embeddings` also quantizes
+the embedding tables, and `--qat-range-learning` learns weight scales instead of recomputing them.
+
+Two implementations are available through `--qat-mode`:
+
+- `eager` (default): torchao `quantize_` swaps each `nn.Linear` for a fake-quantized module. Every
+  strategy above works, activations are quantized dynamically, and it runs on CPU, CUDA and MPS.
+- `graph`: torchao PT2E. `torch.export` captures the model, `prepare_qat_pt2e` inserts fake-quant
+  nodes for the linear layers and `chat` loads the checkpoint through `convert_pt2e` as a real
+  quantize/dequantize graph. Only int8 weights with `rowwise` or `tensorwise` granularity and
+  per-tensor int8 activations are supported: `int8/rowwise`, `int8-dynamic-int8-weight`,
+  `int8-tensorwise-dynamic-int8-weight` and `int8-static-int8-weight` (static activations
+  calibrated from the data). Per-token (`rowwise`) activations need eager mode.
+
+### Evaluation
+
+`eval` scores checkpoint variants against an fp32 baseline from several angles: perplexity (overall
+and per category / scene), token-level agreement with the baseline (top-1, KL, cosine, SQNR), rule
+checks on greedy replies (termination, repetition loops, readability, optional persona keywords),
+agreement with the baseline's replies, an optional LLM review and the theoretical model size. Each
+candidate passes or fails a quality budget, and the smallest one that passes is recommended.
+
+```bash
+# Direct quantization (PTQ) of an fp32 checkpoint under several strategies
+python -m guppylm eval --model checkpoints/best_model.pt \
+    --ptq int8-weight-only int4-weight-only int8-dynamic-int4-weight int3/group32 \
+    --persona-keywords "猫,喵,爪子"
+
+# QAT checkpoints next to their PTQ counterpart, with an extra dataset and an LLM review
+python -m guppylm eval --model checkpoints_qat_w4a8/best_model.pt --baseline checkpoints/best_model.pt \
+    --ptq int8-dynamic-int4-weight --compare checkpoints_qat_int8/best_model.pt \
+    --dataset xiaohuangji=data_xiaohuangji/eval.jsonl --persona "一只猫" --judge-model gpt-4o-mini
+```
+
+Reports are written to `eval_reports/<time>/report.md` and `report.json`.
+
+### Training logs
+
+Every `train` run writes `train_log.jsonl` into its output directory with one record per step:
+loss, learning rate, gradient norm, time waiting for data, step time, tokens per second and memory
+(the process's peak resident size on CPU, tensor memory on CUDA and MPS). It starts with the model,
+training and QAT configuration and also records each evaluation, so runs with different
+quantization strategies can be compared afterwards:
+
+```bash
+python -m guppylm logs checkpoints_qat_w4a8 checkpoints_qat_int8 checkpoints_fp32
+```
+
+The console prints a progress line every `--log-interval` steps (default 100) with the averages of
+the steps in between; the file has every step.
+
 ### Chat locally
 
 ```bash
@@ -168,6 +247,9 @@ guppylm/
 ├── model.py                Vanilla transformer
 ├── dataset.py              Data loading + batching
 ├── train.py                Training loop (cosine LR, AMP)
+├── qat.py                  Quantization-aware training strategies (torchao)
+├── evaluate.py             Evaluation suite: perplexity, fidelity, behavior, size vs a baseline
+├── trainlog.py             Per-step training log (loss, timing, memory) and run comparison
 ├── generate_data.py        Conversation data generator (60 topics)
 ├── eval_cases.py           Held-out test cases
 ├── prepare_data.py         Data prep + tokenizer training

@@ -42,6 +42,8 @@ FILES = [
     ("config.py",    "guppylm/config.py"),
     ("model.py",     "guppylm/model.py"),
     ("dataset.py",   "guppylm/dataset.py"),
+    ("qat.py",       "guppylm/qat.py"),
+    ("trainlog.py",  "guppylm/trainlog.py"),
     ("train.py",     "guppylm/train.py"),
     ("inference.py", "guppylm/inference.py"),
 ]
@@ -114,6 +116,8 @@ def build():
         "- `config.py` — model and training hyperparameters\n"
         "- `model.py` — transformer architecture\n"
         "- `dataset.py` — data loading and batching\n"
+        "- `qat.py` — quantization-aware training strategies (torchao)\n"
+        "- `trainlog.py` — per-step training log (loss, timing, memory)\n"
         "- `train.py` — training loop\n"
         "- `inference.py` — chat interface"
     ))
