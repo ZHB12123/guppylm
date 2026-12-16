@@ -49,7 +49,6 @@ CHECK_LABELS = {
     "terminated": "正常结束", "nonempty": "非空回复", "no_loop": "无循环重复",
     "readable": "字符可读", "persona": "角色关键词",
 }
-CALIBRATION_BATCHES = 32
 
 
 @dataclass
@@ -132,15 +131,29 @@ class EvalSet:
 
 def resolve_device(name):
     if name != "auto":
+        if name == "npu":
+            try:
+                import torch_npu  # noqa: F401
+            except ImportError as e:
+                raise SystemExit("--device npu requires torch_npu") from e
         return name
     if torch.cuda.is_available():
         return "cuda"
+    try:
+        import torch_npu  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        if hasattr(torch, "npu") and torch.npu.is_available():
+            return "npu"
     return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def _sync(device):
     if device.type == "cuda":
         torch.cuda.synchronize()
+    elif device.type == "npu":
+        torch.npu.synchronize()
     elif device.type == "mps":
         torch.mps.synchronize()
 
@@ -168,19 +181,7 @@ class Candidate:
     def label(self):
         if self.qat is None:
             return "fp32"
-        return f"{resolved(self.qat).strategy} [{'graph' if self.qat.mode == 'graph' else 'eager'}]"
-
-
-def _calibration_batches(path, engine):
-    """Batches from the checkpoint's training data, used to calibrate graph mode observers."""
-    data_dir = _run_config(path).get("train", {}).get("data_dir", "data")
-    train_path = os.path.join(data_dir, "train.jsonl")
-    if not os.path.exists(train_path):
-        raise FileNotFoundError(f"graph mode needs calibration data, but {train_path} does not exist")
-    from .dataset import get_dataloader
-
-    loader = get_dataloader(train_path, engine.tokenizer_path, engine.config.max_seq_len, 32, shuffle=False)
-    return islice(loader, CALIBRATION_BATCHES)
+        return resolved(self.qat).strategy
 
 
 def load_candidate(name, source, path, device, qat=None):
@@ -188,8 +189,7 @@ def load_candidate(name, source, path, device, qat=None):
     engine = GuppyInference(path, device=device, verbose=False)
     if qat is not None:
         qat = resolved(qat)
-        calibrate_on = _calibration_batches(path, engine) if qat.mode == "graph" else None
-        engine.model = prepare_qat(engine.model, qat, engine.device, calibrate_on=calibrate_on)
+        engine.model = prepare_qat(engine.model, qat, engine.device)
         engine.qat = qat
     engine.model.eval()
     return Candidate(name, source, path, engine, engine.qat)
@@ -783,7 +783,9 @@ def run(args):
     if model is not None:
         add(model, _checkpoint_name(model.path))
     for spec in args.ptq:
-        qc = QatConfig(mode=args.ptq_mode, strategy=spec, exclude=args.ptq_exclude, embeddings=args.ptq_embeddings)
+        qc = QatConfig(
+            strategy=spec, exclude=args.ptq_exclude, embeddings=args.ptq_embeddings,
+        )
         name = resolved(qc).strategy
         add(load_candidate(name, "ptq", baseline.path, device, qc), name)
     for path in args.compare:
@@ -900,7 +902,6 @@ def build_parser():
     p.add_argument("--baseline", help="作为基线的 fp32 checkpoint；默认用 --model 本身（此时 --model 必须是 fp32 模型）")
     p.add_argument("--ptq", nargs="*", default=[], metavar="SPEC",
                    help="把基线权重按这些策略直接假量化（不做训练）后评测，如 int4/group32")
-    p.add_argument("--ptq-mode", choices=("eager", "graph"), default="eager", help="--ptq 使用的量化模式")
     p.add_argument("--ptq-exclude", default="lm_head", help="--ptq 不量化的模块，逗号分隔")
     p.add_argument("--ptq-embeddings", action="store_true", help="--ptq 同时量化 embedding 表")
     p.add_argument("--compare", nargs="*", default=[], metavar="CHECKPOINT",

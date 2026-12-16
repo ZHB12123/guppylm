@@ -4,7 +4,6 @@ import json
 import math
 import os
 import time
-from itertools import islice
 
 import torch
 
@@ -14,16 +13,26 @@ from .model import GuppyLM
 from .qat import PRESETS, describe_qat, prepare_qat, resolved
 from .trainlog import TrainLog, sync
 
-CALIBRATION_BATCHES = 32
+
+def _npu_available():
+    try:
+        import torch_npu  # noqa: F401
+    except ImportError:
+        return False
+    return hasattr(torch, "npu") and torch.npu.is_available()
 
 
 def get_device(config):
     if config.device == "auto":
         if torch.cuda.is_available():
             return torch.device("cuda")
+        if _npu_available():
+            return torch.device("npu")
         if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
             return torch.device("mps")
         return torch.device("cpu")
+    if config.device == "npu" and not _npu_available():
+        raise SystemExit("--device npu requires torch_npu and an available Ascend device")
     return torch.device(config.device)
 
 
@@ -128,8 +137,7 @@ def train(data_dir=None, output_dir=None, max_steps=None, batch_size=None, devic
 
     if qat is not None:
         try:
-            calibrate_on = islice(train_loader, CALIBRATION_BATCHES) if init_state is not None else None
-            model = prepare_qat(model, qat, device, calibrate_on=calibrate_on)
+            model = prepare_qat(model, qat, device)
         except (ValueError, ImportError) as e:
             raise SystemExit(f"QAT 初始化失败: {e}")
         print(describe_qat(model, qat))
@@ -285,7 +293,7 @@ def main():
     parser.add_argument("--output-dir", help="检查点输出目录")
     parser.add_argument("--max-steps", type=int)
     parser.add_argument("--batch-size", type=int)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"))
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "npu", "mps"))
     parser.add_argument("--d-model", type=int)
     parser.add_argument("--n-layers", type=int)
     parser.add_argument("--n-heads", type=int)
@@ -298,9 +306,6 @@ def main():
                         help="从已有 checkpoint 的权重开始训练（例如 QAT 微调）；未显式指定的模型结构参数沿用该 checkpoint")
     parser.add_argument("--qat", help="QAT 量化感知训练的策略：预设名（%s）或 spec，"
                         "如 int4/group32、int8/tensorwise、int8-dyn-tensorwise+int8/tensorwise、fp8-dyn+fp8/rowwise" % ", ".join(sorted(PRESETS)))
-    parser.add_argument("--qat-mode", choices=("eager", "graph"), default="eager",
-                        help="QAT 的实现方式：eager=torchao quantize_ 模块替换（支持全部策略）；"
-                        "graph=torchao PT2E 图模式（torch.export + prepare_qat_pt2e/convert_pt2e，仅支持 int8 的 tensorwise/rowwise）")
     parser.add_argument("--qat-group-size", type=int, help="QAT：覆盖分组权重量的 group size（默认 32）")
     parser.add_argument("--qat-exclude", default="lm_head",
                         help='QAT：不做假量化的模块名，逗号分隔；lm_head 与词嵌入共享权重，默认保持全精度，传 "" 则量化全部 Linear')
@@ -311,7 +316,6 @@ def main():
     qat = None
     if args.qat:
         qat = QatConfig(
-            mode=args.qat_mode,
             strategy=args.qat, group_size=args.qat_group_size, exclude=args.qat_exclude,
             embeddings=args.qat_embeddings, range_learning=args.qat_range_learning,
         )

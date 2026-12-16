@@ -14,6 +14,11 @@ from .model import GuppyLM
 
 class GuppyInference:
     def __init__(self, checkpoint_path, tokenizer_path=None, device="cpu", verbose=True):
+        if str(device).startswith("npu"):
+            try:
+                import torch_npu  # noqa: F401
+            except ImportError as e:
+                raise ImportError("device='npu' requires torch_npu") from e
         self.device = torch.device(device)
         self.verbose = verbose
 
@@ -75,44 +80,28 @@ class GuppyInference:
         qat_cfg = (raw_cfg or {}).get("qat") or (ckpt.get("qat") if isinstance(ckpt, dict) else None)
         self.qat = None
         if qat_cfg:
+            if str(qat_cfg.get("mode", "")).lower() == "graph":
+                raise ValueError(
+                    "This checkpoint was trained with graph-mode QAT, which has been removed. "
+                    "Retrain it with eager QAT."
+                )
             fields = QatConfig.__dataclass_fields__
             self.qat = QatConfig(**{k: v for k, v in qat_cfg.items() if k in fields})
 
         self.model = GuppyLM(self.config).to(self.device)
         if self.qat is not None:
-            from .qat import convert_qat, describe_qat, prepare_qat
+            from .qat import describe_qat, prepare_qat
 
             self.model = prepare_qat(self.model, self.qat, self.device)
             if self.verbose:
                 print(describe_qat(self.model, self.qat))
         filtered = {k: v for k, v in state_dict.items() if k in self.model.state_dict()}
         self.model.load_state_dict(filtered)
-        if self.qat is not None and self.qat.mode == "graph":
-            self.model = self._convert_or_keep_fake_quantized(verbose=self.verbose)
         self.model.eval()
 
         total, _ = self.model.param_count()
         if self.verbose:
             print(f"GuppyLM loaded: {total/1e6:.1f}M params")
-
-    def _convert_or_keep_fake_quantized(self, verbose=True):
-        """Turn a graph mode QAT model into a quantized graph, or keep fake quantization if that cannot run."""
-        from .qat import convert_qat, prepare_qat
-
-        probe = torch.zeros((1, 1), dtype=torch.long, device=self.device)
-        try:
-            fresh = prepare_qat(GuppyLM(self.config).to(self.device), self.qat, self.device)
-            fresh.load_state_dict(self.model.state_dict())
-            converted = convert_qat(fresh)
-            with torch.no_grad():
-                converted(probe)
-        except (RuntimeError, TypeError, NotImplementedError) as e:
-            if verbose:
-                print(f"Quantized graph cannot run on {self.device.type} ({e}); keeping the fake-quantized graph")
-            return self.model
-        if verbose:
-            print("Converted the QAT graph to a quantized model")
-        return converted
 
     def chat_completion(
         self, messages, temperature=0.7, max_tokens=64, top_k=50, **kwargs

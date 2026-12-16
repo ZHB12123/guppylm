@@ -24,6 +24,8 @@ def sync(device):
     """Wait for queued work on `device` so that timings cover the whole step."""
     if device.type == "cuda":
         torch.cuda.synchronize()
+    elif device.type == "npu":
+        torch.npu.synchronize()
     elif device.type == "mps":
         torch.mps.synchronize()
 
@@ -37,6 +39,8 @@ def memory_mb(device):
     """
     if device.type == "cuda":
         return (torch.cuda.memory_allocated() / 2**20, torch.cuda.max_memory_allocated() / 2**20)
+    if device.type == "npu":
+        return (torch.npu.memory_allocated() / 2**20, torch.npu.max_memory_allocated() / 2**20)
     if device.type == "mps":
         return (torch.mps.current_allocated_memory() / 2**20, torch.mps.driver_allocated_memory() / 2**20)
     try:

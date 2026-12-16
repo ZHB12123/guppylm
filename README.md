@@ -118,7 +118,9 @@ Downloads the pre-trained model from HuggingFace and lets you chat. Just run all
 ### Quantization-aware training (QAT)
 
 Fine-tune with torchao fake quantization so the model keeps its quality after quantizing. The
-strategy is configurable: pick a preset or write a `[act+]weight[/granularity]` spec.
+strategy is configurable: pick a preset or write a `[act+]weight[/granularity]` spec. See
+[`docs/QUANTIZATION_STRATEGIES.zh.md`](docs/QUANTIZATION_STRATEGIES.zh.md) for the full strategy
+guide (types, granularity, PTQ/QAT, FP8, deployment).
 
 ```bash
 # Fine-tune an fp32 checkpoint with dynamic int8 activations + int4 weights (W4A8)
@@ -137,8 +139,9 @@ python -m guppylm train --data-dir data_cat --init-checkpoint checkpoints/best_m
 ```
 
 Weights take `tensorwise`, `rowwise` (alias `channel`) or `group<N>` granularity; sub-byte dtypes
-need groups. Activations (`int8-dyn`, `fp8-dyn`) accept `-tensorwise` / `-rowwise` as well, where
-`rowwise` means one scale per token; without it they follow the weight granularity.
+need groups. Activations (`int8-dyn`, `fp8-dyn`) accept `-tensorwise` / `-rowwise` as well,
+where `rowwise` means one scale per token; without it they follow the weight granularity, and
+group weights default to per-token.
 
 Training and eval run with fake-quantized weights/activations, so the logged eval loss is the
 quantized loss; with `--init-checkpoint`, the first `Initial eval loss` line is the PTQ baseline
@@ -146,16 +149,21 @@ before any QAT steps. QAT checkpoints record their strategy and `chat` re-applie
 stays in fp32 by default (`--qat-exclude ""` quantizes it too), `--qat-embeddings` also quantizes
 the embedding tables, and `--qat-range-learning` learns weight scales instead of recomputing them.
 
-Two implementations are available through `--qat-mode`:
+QAT uses torchao's `quantize_` to replace each selected `nn.Linear` (and optionally
+`nn.Embedding`) with a fake-quantized module. Activations are quantized dynamically, so the same
+code runs on CPU, CUDA, MPS and Ascend; on Ascend pass `--device npu` and install `torch_npu`.
 
-- `eager` (default): torchao `quantize_` swaps each `nn.Linear` for a fake-quantized module. Every
-  strategy above works, activations are quantized dynamically, and it runs on CPU, CUDA and MPS.
-- `graph`: torchao PT2E. `torch.export` captures the model, `prepare_qat_pt2e` inserts fake-quant
-  nodes for the linear layers and `chat` loads the checkpoint through `convert_pt2e` as a real
-  quantize/dequantize graph. Only int8 weights with `rowwise` or `tensorwise` granularity and
-  per-tensor int8 activations are supported: `int8/rowwise`, `int8-dynamic-int8-weight`,
-  `int8-tensorwise-dynamic-int8-weight` and `int8-static-int8-weight` (static activations
-  calibrated from the data). Per-token (`rowwise`) activations need eager mode.
+```bash
+# int8 weight-only (per output row)
+python -m guppylm train --data-dir data_cat --init-checkpoint checkpoints/best_model.pt \
+    --qat int8-weight-only --learning-rate 5e-5 --max-steps 3000 \
+    --output-dir checkpoints_qat_int8
+
+# FP8 W8A8 with dynamic per-token activations
+python -m guppylm train --data-dir data_cat --init-checkpoint checkpoints/best_model.pt \
+    --qat fp8-dynamic-fp8-weight --learning-rate 5e-5 --max-steps 3000 \
+    --output-dir checkpoints_qat_fp8
+```
 
 ### Evaluation
 
